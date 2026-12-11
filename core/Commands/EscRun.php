@@ -36,6 +36,7 @@ use EvoSC\Models\Map;
 use EvoSC\Modules\InputSetup\InputSetup;
 use EvoSC\Modules\QuickButtons\QuickButtons;
 use Exception;
+use Throwable;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
@@ -271,11 +272,25 @@ class EscRun extends Command
         while ($this->keepRunning) {
             try {
                 Timer::startCycle();
-                RestClient::curlTick();
-                EventController::handleCallbacks(Server::executeCallbacks());
 
-                $pause = Timer::getNextCyclePause();
+                try {
+                    RestClient::curlTick();
+                } catch (Throwable $e) {
+                    Log::errorWithCause('Async HTTP tick failed', $e);
+                }
+
+                //Only fetching callbacks counts towards connection failures
+                $callbacks = Server::executeCallbacks();
                 $failedConnectionRequests = 0;
+
+                try {
+                    EventController::handleCallbacks($callbacks);
+                } catch (Throwable $e) {
+                    Log::errorWithCause('Handling dedicated-server callbacks failed', $e);
+                }
+
+                //Timers catch their own errors (see Timer::executeTimers)
+                $pause = Timer::getNextCyclePause();
 
                 usleep($pause);
             } catch (Exception $e) {

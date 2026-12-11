@@ -55,12 +55,55 @@ class ServerHopper extends Module implements ModuleInterface
                 continue;
             }
 
+            //Connection::factory() caches connections by host:port. Using the address of the server EvoSC controls
+            //would re-authenticate EvoSC's own connection with the hopper's (lower privileged) login.
+            if (self::isOwnServer($server->rpc->host, $server->rpc->port)) {
+                Log::warning("ServerHopper: $id is the server EvoSC controls itself, skipping it.");
+                continue;
+            }
+
             try {
-                $connection = Connection::factory($server->rpc->host, $server->rpc->port, 500, $server->rpc->login, $server->rpc->pw);
+                //Short connect timeout, this runs inside the main loop
+                $connection = Connection::factory($server->rpc->host, $server->rpc->port, 2, $server->rpc->login, $server->rpc->pw);
                 self::$connections->put($id, $connection);
                 self::updateServerInfo($connection);
-            } catch (\Exception $e) {
-                Log::errorWithCause('Failed to connect to server ' . $server->rpc->host . ':' . $server->rpc->host, $e);
+            } catch (\Throwable $e) {
+                Log::errorWithCause('Failed to connect to server ' . $id, $e);
+                self::dropConnection($id);
+            }
+        }
+    }
+
+    /**
+     * @param string $host
+     * @param $port
+     * @return bool
+     */
+    private static function isOwnServer(string $host, $port): bool
+    {
+        if ((int)$port !== (int)config('server.port')) {
+            return false;
+        }
+
+        $ownHost = (string)config('server.ip');
+
+        return $host === $ownHost || gethostbyname($host) === gethostbyname($ownHost);
+    }
+
+    /**
+     * @param string $id
+     */
+    private static function dropConnection(string $id)
+    {
+        self::$connections->forget($id);
+
+        $separator = strrpos($id, ':');
+        if ($separator !== false) {
+            try {
+                //Removes the cached instance, so the next attempt opens a fresh socket
+                Connection::delete(substr($id, 0, $separator), (int)substr($id, $separator + 1));
+            } catch (\Throwable $e) {
+                Log::warningWithCause("ServerHopper: failed to close connection $id", $e);
             }
         }
     }
@@ -108,8 +151,17 @@ class ServerHopper extends Module implements ModuleInterface
      */
     public static function sendUpdatedServerInformation(?Player $player = null)
     {
-        foreach (self::$connections as $connection) {
-            self::updateServerInfo($connection);
+        //Reconnect servers that dropped out earlier
+        self::connectToToServers();
+
+        foreach (self::$connections as $id => $connection) {
+            try {
+                self::updateServerInfo($connection);
+            } catch (\Throwable $e) {
+                //One unreachable server must not break the timer (and with it the other timers)
+                Log::warningWithCause("ServerHopper: failed to update $id", $e);
+                self::dropConnection($id);
+            }
         }
 
         $serversJson = self::$serverData

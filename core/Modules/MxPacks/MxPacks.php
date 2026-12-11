@@ -132,7 +132,7 @@ class MxPacks extends Module implements ModuleInterface
 
     public static function downloadMapPack(Player $player, $mapPackId, $secret)
     {
-        if (isset(self::$activeJob)) {
+        if (isset(self::$activeJob) && !self::$activeJob->isFinished()) {
             warningMessage('Can not download two map-packs at once, please wait.')->send($player);
             return;
         }
@@ -143,7 +143,7 @@ class MxPacks extends Module implements ModuleInterface
             return;
         }
 
+        //The job downloads asynchronously and marks itself finished when done
         self::$activeJob = new MxPackJob($player, $mapPackId, $secret);
-        self::$activeJob = null;
     }
 }

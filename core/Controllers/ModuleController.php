@@ -111,7 +111,7 @@ class ModuleController implements ControllerInterface
 
                 try {
                     $instance = new $moduleClass();
-                } catch (\Error $e) {
+                } catch (\Throwable $e) {
                     Log::errorWithCause("Failed to create module $moduleClass (not started)", $e);
                     return [$moduleClass => null];
                 }
@@ -166,8 +166,12 @@ class ModuleController implements ControllerInterface
                     Log::getOutput()->write("<fg=$color;options=bold>.</>");
                 }
 
-                $instance::start($mode, $isBoot);
-                $totalStarted++;
+                try {
+                    $instance::start($mode, $isBoot);
+                    $totalStarted++;
+                } catch (\Throwable $e) {
+                    Log::errorWithCause("Failed to start module $moduleClass (skipped, other modules keep starting)", $e);
+                }
             });
 
         //Boot modules

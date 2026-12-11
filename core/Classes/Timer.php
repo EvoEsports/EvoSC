@@ -168,15 +168,21 @@ class Timer
         self::$timers = self::$timers->diff($toRun->where('repeat', false));
 
         foreach ($toRun as $timer) {
-            if (gettype($timer->callback) == "object") {
-                $func = $timer->callback;
-                $func();
-            } else {
-                call_user_func($timer->callback);
-            }
-
-            if ($timer->repeat) {
-                $timer->setNewRuntimeDelay($timer->delay);
+            try {
+                if (gettype($timer->callback) == "object") {
+                    $func = $timer->callback;
+                    $func();
+                } else {
+                    call_user_func($timer->callback);
+                }
+            } catch (\Throwable $e) {
+                //A failing timer must never stop the other timers from running
+                Log::errorWithCause("Timer {$timer->id} failed", $e);
+            } finally {
+                //Always reschedule repeating timers, otherwise a throwing timer would re-run every cycle
+                if ($timer->repeat) {
+                    $timer->setNewRuntimeDelay($timer->delay);
+                }
             }
         }
     }

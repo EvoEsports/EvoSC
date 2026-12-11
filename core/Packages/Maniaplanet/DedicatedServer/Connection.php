@@ -189,13 +189,16 @@ class Connection
      */
     function executeMulticall()
     {
+        // Reset the handlers even if the multicall fails, so they stay aligned with the next batch
+        $handlers = $this->multicallHandlers;
+        $this->multicallHandlers = array();
+
         $responses = $this->xmlrpcClient->multiquery();
         foreach ($responses as $i => &$response) {
-            if (!($response instanceof Xmlrpc\FaultException) && is_callable($this->multicallHandlers[$i])) {
-                $response = call_user_func($this->multicallHandlers[$i], $response);
+            if (!($response instanceof Xmlrpc\FaultException) && isset($handlers[$i]) && is_callable($handlers[$i])) {
+                $response = call_user_func($handlers[$i], $response);
             }
         }
-        $this->multicallHandlers = array();
         return $responses;
     }
 

@@ -137,28 +137,31 @@ class Template
             return;
         }
 
-        self::$multiCalls->each(function ($xml, $login) {
+        $multiCalls = self::$multiCalls;
+        self::$multiCalls = collect();
+
+        $multiCalls->each(function ($xml, $login) {
             try {
                 Server::sendDisplayManialinkPage($login, $xml, 0, false, true);
-            } catch (Exception $e) {
+            } catch (\Throwable $e) {
                 Log::warningWithCause("Failed to render template for $login", $e);
             }
         });
 
         try {
             Server::executeMulticall();
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
+            Log::warningWithCause(sprintf('Multicall with %d manialinks failed, resending individually', $multiCalls->count()), $e);
+
             //resend all manialinks individually (slower)
-            self::$multiCalls->each(function ($xml, $login) {
+            $multiCalls->each(function ($xml, $login) {
                 try {
                     Server::sendDisplayManialinkPage($login, $xml, 0, false);
-                } catch (Exception $e) {
+                } catch (\Throwable $e) {
                     Log::warningWithCause("Failed to render template for $login", $e);
                 }
             });
         }
-
-        self::$multiCalls = collect();
     }
 
     /**

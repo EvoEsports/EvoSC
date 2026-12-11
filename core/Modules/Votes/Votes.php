@@ -3,7 +3,6 @@
 namespace EvoSC\Modules\Votes;
 
 
-use Error;
 use EvoSC\Classes\Cache;
 use EvoSC\Classes\ChatCommand;
 use EvoSC\Classes\Hook;
@@ -176,11 +175,7 @@ class Votes extends Module implements ModuleInterface
                 $success = ($voteState['yes'] / $voteCount) > self::$vote->success_ratio;
             }
 
-            Timer::destroy('vote.check_state');
-            $action = self::$vote->action;
-            $action($success);
-            self::$vote = null;
-            self::$voters = collect();
+            self::finishVote($success, 'Failed to execute vote action');
             $voteStateJson = '{"yes":-1,"no":-1}';
             Template::showAll('Votes.update-vote', compact('voteStateJson'));
 
@@ -504,17 +499,11 @@ class Votes extends Module implements ModuleInterface
      */
     public static function approveVote(Player $player)
     {
-        Timer::destroy('vote.check_state');
-        $action = self::$vote->action;
-
-        try {
-            $action(true);
-        } catch (Error $e) {
-            Log::errorWithCause('Failed to approve vote', $e);
+        if (!isset(self::$vote)) {
+            return;
         }
 
-        self::$vote = null;
-        self::$voters = collect();
+        self::finishVote(true, 'Failed to approve vote');
         infoMessage($player, ' passes vote.')->sendAll();
         $voteStateJson = '{"yes":-1,"no":-1}';
         Template::showAll('Votes.update-vote', compact('voteStateJson'));
@@ -525,33 +514,46 @@ class Votes extends Module implements ModuleInterface
      */
     public static function declineVote(Player $player)
     {
-        Timer::destroy('vote.check_state');
-        $action = self::$vote->action;
-
-        try {
-            $action(false);
-        } catch (Error $e) {
-            Log::errorWithCause('Failed to decline vote', $e);
+        if (!isset(self::$vote)) {
+            return;
         }
 
-        self::$vote = null;
-        self::$voters = collect();
+        self::finishVote(false, 'Failed to decline vote');
         infoMessage($player, ' cancels vote.')->sendAll();
         $voteStateJson = '{"yes":-1,"no":-1}';
         Template::showAll('Votes.update-vote', compact('voteStateJson'));
     }
 
+    /**
+     * Ends the running vote. The vote state is cleared BEFORE the action runs,
+     * so a failing action can never leave a vote stuck "in progress".
+     *
+     * @param bool $success
+     * @param string $errorMessage
+     */
+    private static function finishVote(bool $success, string $errorMessage)
+    {
+        Timer::destroy('vote.check_state');
+        $action = self::$vote->action ?? null;
+
+        self::$vote = null;
+        self::$voters = collect();
+
+        if (!is_callable($action)) {
+            return;
+        }
+
+        try {
+            $action($success);
+        } catch (\Throwable $e) {
+            Log::errorWithCause($errorMessage, $e);
+        }
+    }
+
     public static function endMatch()
     {
         if (isset(self::$vote)) {
-            Timer::destroy('vote.check_state');
-            $action = self::$vote->action;
-
-            try {
-                $action(false);
-            } catch (Error $e) {
-                Log::errorWithCause('Failed to end match', $e);
-            }
+            self::finishVote(false, 'Failed to cancel vote at end of match');
 
             $voteStateJson = '{"yes":-1,"no":-1}';
             Template::showAll('Votes.update-vote', compact('voteStateJson'));

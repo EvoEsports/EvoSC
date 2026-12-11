@@ -182,6 +182,8 @@ class ChatCommand
         } catch (\ArgumentCountError $e) {
             Log::warningWithCause('Wrong number of arguments', $e);
             warningMessage('Wrong number of arguments, see ', secondary('/help'), ' for a list of all commands.')->send($player);
+        } catch (\Throwable $e) {
+            Log::errorWithCause('Chat command failed', $e);
         }
     }
 

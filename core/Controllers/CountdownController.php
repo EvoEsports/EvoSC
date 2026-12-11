@@ -128,7 +128,8 @@ class CountdownController extends Controller implements ControllerInterface
             infoMessage($player, ' enabled hunt mode.')->sendAll();
         } else {
             //Disable hunt mode and restore previous time.
-            $timeToAdd = self::$huntModeStarted->diffInSeconds(now());
+            //Carbon 3 returns a float here, addTime() expects whole seconds
+            $timeToAdd = (int)round(abs(self::$huntModeStarted->diffInSeconds(now())));
             self::addTime($timeToAdd, $player);
         }
     }

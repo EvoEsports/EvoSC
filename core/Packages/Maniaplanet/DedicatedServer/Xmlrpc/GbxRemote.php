@@ -56,7 +56,8 @@ class GbxRemote
             if (!is_resource($this->socket)) {
                 $this->onIoFailure('socket closed during handshake');
             }
-            $this->onIoFailure(sprintf('during handshake (%s)', socket_strerror(socket_last_error($this->socket))));
+            //socket_last_error() only accepts ext/sockets sockets (TypeError on PHP 8 for streams), so do not use it here
+            $this->onIoFailure('during handshake');
         }
 
         extract(unpack('Vsize/a*protocol', $header));
@@ -175,7 +176,12 @@ class GbxRemote
                 $call = array_shift($this->multicallBuffer);
                 return array($this->query($call['methodName'], $call['params']));
             default:
-                $result = $this->query('system.multicall', array($this->multicallBuffer));
+                // Take the calls out of the buffer before sending, so a failed multicall (fault, timeout,
+                // parse error, request too large) can never stay queued and be resent forever.
+                $calls = $this->multicallBuffer;
+                $this->multicallBuffer = array();
+
+                $result = $this->query('system.multicall', array($calls));
                 foreach ($result as &$value) {
                     if (isset($value['faultCode'])) {
                         $value = FaultException::create($value['faultString'], $value['faultCode']);
@@ -183,7 +189,6 @@ class GbxRemote
                         $value = $value[0];
                     }
                 }
-                $this->multicallBuffer = array();
                 return $result;
         }
     }

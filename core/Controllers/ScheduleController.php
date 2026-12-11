@@ -35,11 +35,19 @@ class ScheduleController extends Controller implements ControllerInterface
                 if ($callback) {
                     call_user_func_array($callback, $arguments);
                     $task->delete();
+                } else {
+                    //Without a callback the task can never run, mark it failed instead of re-reading it forever
+                    Log::warning("Scheduled task {$task->id} has no callback for event {$task->event}, marking it failed.");
+                    $task->update(['failed' => 1, 'stack_trace' => "No callback registered for event {$task->event}"]);
                 }
-            } catch (Exception $e) {
+            } catch (\Throwable $e) {
                 Log::errorWithCause('Failed to execute scheduled task', $e);
 
-                $task->update(['failed' => 1, 'stack_trace' => $e->getMessage() . "\n" . $e->getTraceAsString()]);
+                try {
+                    $task->update(['failed' => 1, 'stack_trace' => $e->getMessage() . "\n" . $e->getTraceAsString()]);
+                } catch (\Throwable $e) {
+                    Log::errorWithCause('Failed to mark scheduled task as failed', $e);
+                }
             }
         }
     }

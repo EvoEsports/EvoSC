@@ -5,7 +5,6 @@ namespace EvoSC\Classes;
 
 use EvoSC\Controllers\HookController;
 use Exception;
-use TypeError;
 
 /**
  * Class Hook
@@ -91,8 +90,10 @@ class Hook
                 Log::errorWithCause('Failed to execute hook', $e);
                 Log::write(json_encode($this->function), isDebug());
             }
-        } catch (TypeError $e) {
+        } catch (\Throwable $e) {
+            //TypeError, Error, ValueError, DivisionByZeroError, ...
             Log::errorWithCause('Failed to execute hook', $e);
+            Log::write(json_encode($this->function), isDebug());
         }
 
         if ($this->runOnce) {
@@ -191,7 +192,7 @@ class Hook
                 if($hook->execute(...$arguments) === false){
                     return false;
                 }
-            } catch (Exception $e) {
+            } catch (\Throwable $e) {
                 Log::errorWithCause("Hook execution failed", $e);
             }
         }

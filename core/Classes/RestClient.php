@@ -20,6 +20,12 @@ use GuzzleHttp\RequestOptions;
  */
 class RestClient
 {
+    /**
+     * Default timeouts in seconds, used when a request does not set its own.
+     */
+    const DEFAULT_CONNECT_TIMEOUT = 5;
+    const DEFAULT_TIMEOUT = 15;
+
     public static $serverName;
 
     /**
@@ -138,6 +144,16 @@ class RestClient
 
         if (!array_key_exists('headers', $options)) {
             $options['headers'] = [];
+        }
+
+        //Guzzle waits forever by default. A request without a timeout would block the main loop (sync)
+        //or never resolve (async), so always set defaults unless the caller passed its own values.
+        if (!array_key_exists(RequestOptions::CONNECT_TIMEOUT, $options)) {
+            $options[RequestOptions::CONNECT_TIMEOUT] = self::DEFAULT_CONNECT_TIMEOUT;
+        }
+
+        if (!array_key_exists(RequestOptions::TIMEOUT, $options)) {
+            $options[RequestOptions::TIMEOUT] = self::DEFAULT_TIMEOUT;
         }
 
         $options[RequestOptions::VERIFY] = CaBundle::getSystemCaRootBundlePath();

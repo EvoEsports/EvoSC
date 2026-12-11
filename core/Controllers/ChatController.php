@@ -273,7 +273,23 @@ class ChatController implements ControllerInterface
             Server::chatSendServerMessage($message, $punyChatLogins->implode(','), true);
         }
 
-        Server::executeMulticall();
+        try {
+            Server::executeMulticall();
+        } catch (\Throwable $e) {
+            Log::warningWithCause('Sending chat message via multicall failed, resending individually', $e);
+
+            try {
+                if (isset($jsonMessage)) {
+                    Server::chatSendServerMessage('CHAT_JSON:' . $jsonMessage, $betterChatLogins->implode(','));
+                }
+                if ($punyChatLogins->isNotEmpty()) {
+                    Server::chatSendServerMessage($message, $punyChatLogins->implode(','));
+                }
+            } catch (\Throwable $e) {
+                Log::errorWithCause('Failed to send chat message', $e);
+            }
+        }
+
         Hook::fire('ChatLine', $message);
     }
 

@@ -152,7 +152,7 @@ class TemplateController implements ControllerInterface
             }
 
             return self::$latte->renderToString($index, $values);
-        } catch (Exception $e) {
+        } catch (\Throwable $e) {
             Log::warningWithCause("Failed to render template $index", $e);
         }
 

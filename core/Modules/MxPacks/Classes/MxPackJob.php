@@ -16,8 +16,9 @@ use EvoSC\Models\Map;
 use EvoSC\Models\Player;
 use EvoSC\Modules\MxPacks\MxPacks;
 use Exception;
-use GuzzleHttp\Exception\GuzzleException;
+use GuzzleHttp\Pool;
 use GuzzleHttp\Psr7;
+use Psr\Http\Message\ResponseInterface;
 
 class MxPackJob
 {
@@ -28,6 +29,7 @@ class MxPackJob
     private $info;
     private $tracks;
     private string $secret;
+    private bool $finished = false;
 
     /**
      * @var Player
@@ -55,6 +57,7 @@ class MxPackJob
         try {
             $this->loadFiles();
         } catch (Exception $e) {
+            $this->finished = true;
             Log::errorWithCause('Failed to download map pack', $e);
             warningMessage('Failed to download map pack: ', secondary($e->getMessage()))->send($player);
         }
@@ -83,42 +86,109 @@ class MxPackJob
         $this->downloadFiles();
     }
 
-    private function downloadFiles() {
+    /**
+     * Downloads all maps of the pack asynchronously (max. 4 at a time), so the main loop keeps running.
+     * The downloads are driven by RestClient::curlTick() in the main loop; addFiles() runs once all are done.
+     */
+    private function downloadFiles()
+    {
         $url = isManiaPlanet() ? Exchange::MANIAPLANET_MX_URL : Exchange::TRACKMANIA_MX_URL;
+        $tracks = array_values((array)$this->tracks);
         $files = array();
-        for($i = 0; $i < count($this->tracks); $i++) {
-            $track = $this->tracks[$i];
-            try {
-                $download = RestClient::get($url . '/tracks/download/' . $track->TrackID);
 
-                if ($download->getStatusCode() != 200) {
-                    throw new Exception("Download $track->TrackID failed: " . $download->getReasonPhrase());
-                }
-
-                Log::write("Request $track->TrackID finished.", true);
-
-                if ($download->getHeader('Content-Type')[0] != 'application/x-gbx') {
-                    throw new Exception('File is not a valid GBX.');
-                }
-                $header_filename = Psr7\Header::parse($download->getHeader('content-disposition'));
-                $header_filename = str_replace(" ", "_", $header_filename[0]['filename']);
-                $filename = $this->path . $track->TrackID . "_$header_filename";
-                Log::write('Saving map as ' . MapController::getMapsPath($filename), true);
-                File::put(MapController::getMapsPath($filename), $download->getBody()->getContents());
-
-                if (!File::exists(MapController::getMapsPath($filename))) {
-                    throw new Exception('Map download failed, map does not exist.', true);
-                }
-                else {
-                    $files[$i] = (object)array("filename"=>$filename,"mxid"=>$track->TrackID);
-                }
-            } catch (Exception $ex) {
-                Log::errorWithCause($ex->getMessage(), $ex);
-            } catch (GuzzleException $ex) {
-                Log::errorWithCause($ex->getMessage(), $ex);
+        $requests = function () use ($url, $tracks) {
+            foreach ($tracks as $i => $track) {
+                yield $i => function () use ($url, $track) {
+                    return RestClient::getAsync($url . '/tracks/download/' . $track->TrackID);
+                };
             }
+        };
+
+        $pool = new Pool(RestClient::getClient(), $requests(), [
+            'concurrency' => 4,
+            'fulfilled'   => function (ResponseInterface $download, $i) use ($tracks, &$files) {
+                $track = $tracks[$i];
+
+                try {
+                    $files[$i] = $this->saveDownloadedMap($track, $download);
+                } catch (\Throwable $ex) {
+                    Log::errorWithCause("Failed to save map $track->TrackID", $ex);
+                }
+            },
+            'rejected'    => function ($reason, $i) use ($tracks) {
+                $trackId = $tracks[$i]->TrackID ?? $i;
+                if ($reason instanceof \Throwable) {
+                    Log::errorWithCause("Download $trackId failed", $reason);
+                } else {
+                    Log::error("Download $trackId failed");
+                }
+            },
+        ]);
+
+        $pool->promise()->then(function () use (&$files) {
+            try {
+                ksort($files);
+                $this->addFiles($files);
+            } catch (\Throwable $e) {
+                Log::errorWithCause('Failed to add map pack', $e);
+                warningMessage('Failed to add map pack: ', secondary($e->getMessage()))->send($this->issuer);
+            } finally {
+                $this->finished = true;
+            }
+        }, function ($reason) {
+            $this->finished = true;
+            if ($reason instanceof \Throwable) {
+                Log::errorWithCause('Failed to download map pack', $reason);
+            }
+        });
+    }
+
+    /**
+     * @param $track
+     * @param ResponseInterface $download
+     * @return object
+     * @throws Exception
+     */
+    private function saveDownloadedMap($track, ResponseInterface $download)
+    {
+        if ($download->getStatusCode() != 200) {
+            throw new Exception("Download $track->TrackID failed: " . $download->getReasonPhrase());
         }
-        $this->addFiles($files);
+
+        Log::write("Request $track->TrackID finished.", true);
+
+        if (($download->getHeader('Content-Type')[0] ?? '') != 'application/x-gbx') {
+            throw new Exception('File is not a valid GBX.');
+        }
+
+        //Never trust the file name sent by the server: no directories, only safe characters
+        $parsedHeader = Psr7\Header::parse($download->getHeader('content-disposition'));
+        $headerFilename = basename(str_replace('\\', '/', (string)($parsedHeader[0]['filename'] ?? '')));
+        $headerFilename = preg_replace('/[^a-zA-Z0-9\-\._]/', '_', str_replace(' ', '_', $headerFilename));
+        $headerFilename = ltrim($headerFilename, '.');
+
+        if ($headerFilename == '') {
+            $filename = $this->path . $track->TrackID . '.Map.Gbx';
+        } else {
+            $filename = $this->path . $track->TrackID . "_$headerFilename";
+        }
+
+        Log::write('Saving map as ' . MapController::getMapsPath($filename), true);
+        File::put(MapController::getMapsPath($filename), $download->getBody()->getContents());
+
+        if (!File::exists(MapController::getMapsPath($filename))) {
+            throw new Exception('Map download failed, map does not exist.');
+        }
+
+        return (object)array("filename" => $filename, "mxid" => $track->TrackID);
+    }
+
+    /**
+     * @return bool
+     */
+    public function isFinished(): bool
+    {
+        return $this->finished;
     }
 
     /**

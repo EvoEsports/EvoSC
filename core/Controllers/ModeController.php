@@ -6,6 +6,7 @@ namespace EvoSC\Controllers;
 
 use EvoSC\Classes\ChatCommand;
 use EvoSC\Classes\Hook;
+use EvoSC\Classes\Log;
 use EvoSC\Classes\ManiaLinkEvent;
 use EvoSC\Classes\Server;
 use EvoSC\Classes\Timer;
@@ -197,10 +198,16 @@ class ModeController implements ControllerInterface
             QuickButtons::removeAll();
         }
 
-        ControllerController::loadControllers($mode);
-        self::setMode($mode);
-        ModuleController::startModules($mode, false);
-        EscRun::addBootCommands();
+        try {
+            ControllerController::loadControllers($mode);
+            self::setMode($mode);
+            ModuleController::startModules($mode, false);
+        } catch (\Throwable $e) {
+            Log::errorWithCause('Rebooting modules failed, some features may be unavailable until EvoSC restarts', $e);
+        } finally {
+            //Always restore the boot commands (e.g. //restart-evosc), even when a module failed to start
+            EscRun::addBootCommands();
+        }
     }
 
     /**

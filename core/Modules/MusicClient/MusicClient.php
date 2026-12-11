@@ -13,7 +13,6 @@ use EvoSC\Classes\Timer;
 use EvoSC\Interfaces\ModuleInterface;
 use EvoSC\Models\Player;
 use EvoSC\Modules\InputSetup\InputSetup;
-use GuzzleHttp\Exception\RequestException;
 use Illuminate\Support\Collection;
 use Psr\Http\Message\ResponseInterface;
 use stdClass;
@@ -67,8 +66,12 @@ class MusicClient extends Module implements ModuleInterface
             ChatCommand::add('/music', [self::class, 'cmdSearchMusic'], 'Open and search the music list.');
 
             InputSetup::add('reload_music_client', 'Reload music.', [self::class, 'reload'], 'F2', 'ms');
-        }, function (RequestException $e) {
+        }, function (\Throwable $e) {
+            //Guzzle 7: ConnectException is no longer a RequestException, so accept any Throwable
             Log::error('Failed to fetch music list: ' . $e->getMessage());
+        })->otherwise(function (\Throwable $e) {
+            //Errors thrown while loading the list would otherwise be swallowed by the promise
+            Log::errorWithCause('Failed to load music list', $e);
         });
     }
 

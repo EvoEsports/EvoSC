@@ -153,9 +153,11 @@ class ManiaLinkEvent
         } catch (UnauthorizedException $e) {
             Log::warningWithCause("Player $ply is not allowed to execute action $action", $e);
             warningMessage('Sorry, you\'re not allowed to do that.')->send($ply);
-        } catch (Exception $e) {
-            $message = "An error occured calling " . $callback[0] . '::' . $callback[1];
-            Log::errorWithCause($message, $e);
+        } catch (\Throwable $e) {
+            $callbackName = is_array($callback) ? implode('::', array_map(function ($part) {
+                return is_object($part) ? get_class($part) : (string)$part;
+            }, $callback)) : 'closure';
+            Log::errorWithCause("An error occured calling $callbackName (action: $action)", $e);
         }
     }
 

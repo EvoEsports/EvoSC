@@ -15,6 +15,7 @@ use EvoSC\Models\Group;
 use EvoSC\Models\Map;
 use EvoSC\Models\Player;
 use Exception;
+use Throwable;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 
 /**
@@ -53,59 +54,83 @@ class EventController implements ControllerInterface
             $name = $callback[0];
             $arguments = $callback[1];
 
-            switch ($name) {
-                case 'ManiaPlanet.PlayerInfoChanged':
-                    self::mpPlayerInfoChanged($arguments);
-                    break;
+            //Each callback is handled on its own, so one failing callback can not drop the rest of the batch
+            try {
+                switch ($name) {
+                    case 'ManiaPlanet.PlayerInfoChanged':
+                        self::mpPlayerInfoChanged($arguments);
+                        break;
 
-                case 'ManiaPlanet.PlayerConnect':
-                    self::mpPlayerConnect($arguments);
-                    break;
+                    case 'ManiaPlanet.PlayerConnect':
+                        self::mpPlayerConnect($arguments);
+                        break;
 
-                case 'ManiaPlanet.PlayerDisconnect':
-                    self::mpPlayerDisconnect($arguments);
-                    break;
+                    case 'ManiaPlanet.PlayerDisconnect':
+                        self::mpPlayerDisconnect($arguments);
+                        break;
 
-                case 'ManiaPlanet.PlayerChat':
-                    self::mpPlayerChat($arguments);
-                    break;
+                    case 'ManiaPlanet.PlayerChat':
+                        self::mpPlayerChat($arguments);
+                        break;
 
-                case 'ManiaPlanet.BeginMap':
-                    self::mpBeginMap($arguments);
-                    break;
+                    case 'ManiaPlanet.BeginMap':
+                        self::mpBeginMap($arguments);
+                        break;
 
-                case 'ManiaPlanet.EndMap':
-                    self::mpEndMap($arguments);
-                    break;
+                    case 'ManiaPlanet.EndMap':
+                        self::mpEndMap($arguments);
+                        break;
 
-                case 'ManiaPlanet.BeginMatch':
-                    self::setMatchStartTime();
-                    Hook::fire('BeginMatch');
-                    break;
+                    case 'ManiaPlanet.BeginMatch':
+                        self::setMatchStartTime();
+                        Hook::fire('BeginMatch');
+                        break;
 
-                case 'ManiaPlanet.EndMatch':
-                    Hook::fire('EndMatch');
-                    break;
+                    case 'ManiaPlanet.EndMatch':
+                        Hook::fire('EndMatch');
+                        break;
 
-                case 'ManiaPlanet.PlayerManialinkPageAnswer':
-                    self::mpPlayerManialinkPageAnswer($arguments);
-                    break;
+                    case 'ManiaPlanet.PlayerManialinkPageAnswer':
+                        self::mpPlayerManialinkPageAnswer($arguments);
+                        break;
 
-                case 'ManiaPlanet.ModeScriptCallbackArray':
-                    ModeScriptEventController::handleModeScriptCallbacks($callback);
-                    break;
+                    case 'ManiaPlanet.ModeScriptCallbackArray':
+                        ModeScriptEventController::handleModeScriptCallbacks($callback);
+                        break;
 
-                case 'ManiaPlanet.Echo':
-                    Log::write(json_encode($callback));
-                    break;
+                    case 'ManiaPlanet.Echo':
+                        Log::write(json_encode($callback));
+                        break;
 
-                default:
-                    break;
+                    default:
+                        break;
+                }
+            } catch (Throwable $e) {
+                self::logCallbackFailure($name, $e);
             }
 
-            Hook::fire($name, $arguments);
+            try {
+                Hook::fire($name, $arguments);
+            } catch (Throwable $e) {
+                self::logCallbackFailure($name, $e);
+            }
         }
 
+    }
+
+    /**
+     * @param string $name
+     * @param Throwable $e
+     */
+    private static function logCallbackFailure(string $name, Throwable $e)
+    {
+        if ($e->getMessage() == 'Login unknown.') {
+            //Player left before the callback was handled
+            Log::warningWithCause("Callback $name skipped", $e, false);
+            return;
+        }
+
+        Log::errorWithCause("Failed to handle callback $name", $e);
     }
 
     /**
